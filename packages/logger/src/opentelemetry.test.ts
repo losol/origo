@@ -1,3 +1,4 @@
+import { logs as apiLogs } from '@opentelemetry/api';
 import { logs } from '@opentelemetry/api-logs';
 import {
   InMemoryLogRecordExporter,
@@ -36,6 +37,7 @@ describe('OpenTelemetry integration', () => {
   afterEach(async () => {
     await shutdownOpenTelemetryLogger();
     logs.disable();
+    apiLogs.disable();
   });
 
   it('exports log records, including from loggers created before setup', async () => {
@@ -109,13 +111,49 @@ describe('OpenTelemetry integration', () => {
     expect(exported().map((record) => record.body)).toEqual(['via provider', 'app still owns the provider']);
   });
 
-  it('uses the global LoggerProvider when given neither option', async () => {
-    logs.setGlobalLoggerProvider(new LoggerProvider({ processors: [new SimpleLogRecordProcessor({ exporter })] }));
+  const globalProvider = () => new LoggerProvider({ processors: [new SimpleLogRecordProcessor({ exporter })] });
+
+  it('uses a global provider registered with @opentelemetry/api-logs (OpenTelemetry 2)', async () => {
+    logs.setGlobalLoggerProvider(globalProvider());
     await setupOpenTelemetryLogger();
 
     Logger.create({ namespace: 'global' }).info('via global provider');
 
     expect(exported().map((record) => record.body)).toEqual(['via global provider']);
+  });
+
+  it('uses a global provider registered with @opentelemetry/api (OpenTelemetry 3)', async () => {
+    apiLogs.setGlobalLoggerProvider(globalProvider());
+    await setupOpenTelemetryLogger();
+
+    Logger.create({ namespace: 'global' }).info('via global provider');
+
+    expect(exported().map((record) => record.body)).toEqual(['via global provider']);
+  });
+
+  it.each([
+    ['@opentelemetry/api-logs', () => logs],
+    ['@opentelemetry/api', () => apiLogs],
+  ])('picks up a provider registered with %s after setup', async (_name, api) => {
+    await setupOpenTelemetryLogger();
+    Logger.create({ namespace: 'global' }).info('before registration');
+
+    api().setGlobalLoggerProvider(globalProvider());
+    Logger.create({ namespace: 'global' }).info('after registration');
+
+    expect(exported().map((record) => record.body)).toEqual(['after registration']);
+  });
+
+  it('emits once when both APIs hold the same provider', async () => {
+    const provider = globalProvider();
+    logs.setGlobalLoggerProvider(provider);
+    apiLogs.setGlobalLoggerProvider(provider);
+    await setupOpenTelemetryLogger();
+
+    Logger.create({ namespace: 'global' }).info('once');
+
+    expect(exported().map((record) => record.body)).toEqual(['once']);
+    expect(getLoggerProvider()).toBe(provider);
   });
 
   it('never rejects, and leaves no provider behind, when setup fails', async () => {

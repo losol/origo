@@ -254,6 +254,8 @@ pnpm add @opentelemetry/sdk-logs @opentelemetry/exporter-logs-otlp-http
 
 `@opentelemetry/sdk-logs` is an optional peer dependency — the logger uses your app's copy, the same one your processor comes from. Nothing else is needed.
 
+Both OpenTelemetry JS lines work: 2.x (`sdk-logs` 0.x, `@opentelemetry/api` before 1.10) and 3.x (`sdk-logs` 3.x, `@opentelemetry/api` 1.10 or later).
+
 ### Setup
 
 ```typescript
@@ -270,6 +272,8 @@ await setupOpenTelemetryLogger({
 ```
 
 Already running the OpenTelemetry Node SDK? Call `setupOpenTelemetryLogger()` without options to emit to the globally registered LoggerProvider, or pass one as `loggerProvider`.
+
+The two lines keep the global provider in different places: 2.x in `@opentelemetry/api-logs`, 3.x in `@opentelemetry/api`. Without options the logger emits to both, so it finds the provider either way, including one registered after setup. Register your provider with one of them: two different providers, one in each, both receive every record.
 
 Setup never throws or rejects: if it can't start, it logs an error and logging to stdout carries on.
 
