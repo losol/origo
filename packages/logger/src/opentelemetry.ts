@@ -13,7 +13,9 @@
  *
  * `@opentelemetry/sdk-logs` is an optional peer dependency, needed only when
  * passing `logRecordProcessor` — which comes from that package anyway, so the
- * app already has it and the logger uses the app's copy.
+ * app already has it and the logger uses the app's copy. OpenTelemetry JS 2.x
+ * (`sdk-logs` 0.x) and 3.x (`sdk-logs` 3.x with `@opentelemetry/api` 1.10+)
+ * both work.
  *
  * Setup never throws or rejects: if it can't start, it logs an error and
  * leaves logging to stdout untouched.
@@ -77,7 +79,7 @@ export interface OTelLogger {
 /**
  * Minimal interface for an OpenTelemetry LoggerProvider.
  * Compatible with `@opentelemetry/sdk-logs` `LoggerProvider` and the global
- * provider from `@opentelemetry/api-logs`.
+ * provider from `@opentelemetry/api-logs` or `@opentelemetry/api`.
  */
 export interface OTelLoggerProvider {
   getLogger(name: string, version?: string): OTelLogger;
@@ -100,7 +102,9 @@ export type OpenTelemetryLoggerOptions = {
    * resource and processors. Takes precedence over `logRecordProcessor`.
    *
    * With neither option, the globally registered provider is used (as set up
-   * by `@opentelemetry/sdk-node`, for instance).
+   * by `@opentelemetry/sdk-node`, for instance), from `@opentelemetry/api-logs`
+   * (OpenTelemetry JS 2.x) or `@opentelemetry/api` 1.10+ (3.x). Register a
+   * provider with one of them, not both, or each record is emitted twice.
    */
   loggerProvider?: OTelLoggerProvider;
 
@@ -154,6 +158,47 @@ async function loadPeer<T>(name: string, load: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * The global providers an app can have registered. OpenTelemetry JS 2.x
+ * (`@opentelemetry/sdk-node`, `@opentelemetry/sdk-logs` 0.x) registers in
+ * `@opentelemetry/api-logs`; 3.x registers in `@opentelemetry/api` 1.10+, a
+ * separate global that `api-logs` never sees.
+ */
+async function globalLoggerProviders(): Promise<OTelLoggerProvider[]> {
+  const providers: OTelLoggerProvider[] = [logs.getLoggerProvider()];
+
+  // Optional: absent, or older than 1.10 (no `logs`), in a 2.x-only app.
+  const api: { logs?: { getLoggerProvider(): OTelLoggerProvider } } | undefined =
+    await import('@opentelemetry/api').catch(() => undefined);
+  const apiProvider = api?.logs?.getLoggerProvider();
+  if (apiProvider && !providers.includes(apiProvider)) {
+    providers.push(apiProvider);
+  }
+
+  return providers;
+}
+
+/**
+ * Emits to every global provider. Each API hands back a proxy until a provider
+ * is registered with it, and a proxy's logger drops records, so in an app on
+ * one OpenTelemetry major only that major's provider receives them — including
+ * one registered after setup.
+ */
+function fanOut(providers: OTelLoggerProvider[]): OTelLoggerProvider {
+  if (providers.length === 1) {
+    return providers[0]!;
+  }
+  return {
+    getLogger(name, version) {
+      const loggers = providers.map((provider) => provider.getLogger(name, version));
+      return { emit: (record) => loggers.forEach((logger) => logger.emit(record)) };
+    },
+    async forceFlush() {
+      await Promise.all(providers.map((provider) => provider.forceFlush?.()));
+    },
+  };
+}
+
 async function resolveLoggerProvider(
   options: OpenTelemetryLoggerOptions,
 ): Promise<{ provider: OTelLoggerProvider; owned: boolean }> {
@@ -166,7 +211,7 @@ async function resolveLoggerProvider(
     return { provider: new LoggerProvider({ processors: [options.logRecordProcessor] }), owned: true };
   }
 
-  return { provider: logs.getLoggerProvider(), owned: false };
+  return { provider: fanOut(await globalLoggerProviders()), owned: false };
 }
 
 function formatBody(msg: unknown): unknown {
