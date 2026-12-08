@@ -1,5 +1,13 @@
 # @eventuras/vite-config
 
+## 0.5.1
+
+### Patch Changes
+
+- a08c346: Update dependencies:
+  
+  - `glob`: `^13.0.6` → `^14.0.6`
+
 ## 0.5.0
 
 ### Minor Changes
